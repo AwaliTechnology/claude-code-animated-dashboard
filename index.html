@@ -1,0 +1,779 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Claude Code Dashboard</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@300;400;500;700&display=swap');
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  :root {
+    --bg: #06090f;
+    --bg2: #0c1018;
+    --bg3: #121824;
+    --cyan: #00ffcc;
+    --blue: #0088ff;
+    --purple: #aa44ff;
+    --green: #00ff88;
+    --yellow: #ffcc00;
+    --orange: #ff8800;
+    --red: #ff3344;
+    --pink: #ff00cc;
+    --dim: #334;
+    --text: #c8ccd4;
+    --text-dim: #667;
+  }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: 'JetBrains Mono', 'SF Mono', 'Fira Code', monospace;
+    overflow: hidden;
+    height: 100vh;
+    display: flex;
+    flex-direction: column;
+  }
+
+  /* ── Scanline overlay ── */
+  body::after {
+    content: '';
+    position: fixed;
+    top: 0; left: 0; right: 0; bottom: 0;
+    background: repeating-linear-gradient(
+      0deg,
+      transparent,
+      transparent 2px,
+      rgba(0, 255, 204, 0.015) 2px,
+      rgba(0, 255, 204, 0.015) 4px
+    );
+    pointer-events: none;
+    z-index: 9999;
+  }
+
+  /* ── Header ── */
+  #header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 8px 20px;
+    background: var(--bg2);
+    border-bottom: 1px solid rgba(0, 255, 204, 0.15);
+    flex-shrink: 0;
+  }
+
+  #header h1 {
+    font-size: 13px;
+    font-weight: 500;
+    letter-spacing: 3px;
+    color: var(--cyan);
+    text-shadow: 0 0 20px rgba(0, 255, 204, 0.4);
+    text-transform: uppercase;
+  }
+
+  #model-badge {
+    font-size: 11px;
+    padding: 3px 10px;
+    border-radius: 12px;
+    background: rgba(170, 68, 255, 0.15);
+    border: 1px solid rgba(170, 68, 255, 0.3);
+    color: var(--purple);
+  }
+
+  /* ── Main 3-column layout ── */
+  #main {
+    flex: 1;
+    display: flex;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  /* ── LEFT PANEL: Stats stacked vertically ── */
+  #left-panel {
+    width: 200px;
+    flex-shrink: 0;
+    background: var(--bg2);
+    border-right: 1px solid rgba(0, 255, 204, 0.08);
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+    overflow: hidden;
+  }
+
+  .stat-card {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .stat-card .stat-label {
+    font-size: 9px;
+    text-transform: uppercase;
+    letter-spacing: 2px;
+    color: var(--text-dim);
+  }
+
+  .stat-card .stat-value {
+    font-size: 20px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    transition: color 0.3s ease;
+  }
+
+  /* Context gauge (vertical) */
+  #context-gauge-track {
+    width: 100%;
+    height: 10px;
+    background: var(--bg);
+    border-radius: 5px;
+    overflow: hidden;
+    position: relative;
+    border: 1px solid rgba(255,255,255,0.05);
+  }
+
+  #context-gauge-track::before {
+    content: '';
+    position: absolute;
+    top: 0; left: 0; right: 0; bottom: 0;
+    background: repeating-linear-gradient(
+      90deg,
+      transparent 0px, transparent 9px,
+      rgba(255,255,255,0.06) 9px, rgba(255,255,255,0.06) 10px
+    );
+    z-index: 1;
+  }
+
+  #context-gauge-fill {
+    height: 100%;
+    width: 0%;
+    border-radius: 4px;
+    transition: width 0.8s cubic-bezier(0.22, 1, 0.36, 1), background 0.5s ease;
+    background: var(--green);
+    box-shadow: 0 0 8px rgba(0, 255, 136, 0.4);
+  }
+
+  #context-pct {
+    font-size: 22px;
+    font-weight: 700;
+    text-shadow: 0 0 12px currentColor;
+  }
+
+  .cost-value { color: var(--cyan); text-shadow: 0 0 10px rgba(0, 255, 204, 0.3); }
+  .lines-add { color: var(--green); }
+  .lines-rem { color: var(--red); margin-left: 4px; }
+
+  /* State badge */
+  #state-badge {
+    font-size: 11px;
+    font-weight: 700;
+    padding: 5px 12px;
+    border-radius: 4px;
+    text-transform: uppercase;
+    letter-spacing: 1px;
+    transition: all 0.3s ease;
+    border: 1px solid transparent;
+    text-align: center;
+  }
+
+  /* ── CENTER PANEL: Phaser canvas ── */
+  #center-panel {
+    flex: 1;
+    position: relative;
+    overflow: hidden;
+    min-width: 0;
+  }
+
+  #phaser-container {
+    width: 100%;
+    height: 100%;
+  }
+
+  #phaser-container canvas {
+    display: block;
+    width: 100% !important;
+    height: 100% !important;
+  }
+
+  /* ── RIGHT PANEL: Activity Log ── */
+  #right-panel {
+    width: 300px;
+    flex-shrink: 0;
+    background: var(--bg2);
+    border-left: 1px solid rgba(0, 255, 204, 0.08);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  #log-header {
+    font-size: 10px;
+    letter-spacing: 2px;
+    text-transform: uppercase;
+    color: var(--text-dim);
+    padding: 12px 14px 8px 14px;
+    border-bottom: 1px solid rgba(255,255,255,0.04);
+    flex-shrink: 0;
+  }
+
+  #log-entries {
+    overflow-y: auto;
+    flex: 1;
+    padding: 6px 10px;
+  }
+
+  .log-entry {
+    display: flex;
+    align-items: flex-start;
+    gap: 6px;
+    padding: 4px 0;
+    font-size: 11px;
+    animation: slideIn 0.2s ease-out;
+    border-left: 2px solid transparent;
+    padding-left: 6px;
+  }
+
+  .log-ts {
+    color: var(--text-dim);
+    font-size: 10px;
+    min-width: 58px;
+    flex-shrink: 0;
+  }
+
+  .log-tool {
+    font-size: 9px;
+    font-weight: 700;
+    padding: 1px 5px;
+    border-radius: 3px;
+    min-width: 44px;
+    text-align: center;
+    text-transform: uppercase;
+    flex-shrink: 0;
+  }
+
+  .log-detail {
+    color: var(--text);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    flex: 1;
+    font-size: 10px;
+  }
+
+  .log-phase {
+    font-size: 8px;
+    color: var(--text-dim);
+    flex-shrink: 0;
+  }
+
+  @keyframes slideIn {
+    from { opacity: 0; transform: translateX(8px); }
+    to { opacity: 1; transform: translateX(0); }
+  }
+
+  @keyframes pulse-glow {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.6; }
+  }
+
+  .blink-red {
+    animation: pulse-glow 0.8s ease-in-out infinite;
+  }
+
+  /* ── Connection status ── */
+  #connection-dot {
+    width: 6px; height: 6px;
+    border-radius: 50%;
+    background: var(--green);
+    box-shadow: 0 0 6px var(--green);
+    transition: all 0.3s;
+    margin-right: 4px;
+    display: inline-block;
+  }
+  #connection-dot.disconnected {
+    background: var(--red);
+    box-shadow: 0 0 6px var(--red);
+  }
+
+  /* ── Scrollbar ── */
+  #log-entries::-webkit-scrollbar { width: 4px; }
+  #log-entries::-webkit-scrollbar-track { background: transparent; }
+  #log-entries::-webkit-scrollbar-thumb { background: rgba(0,255,204,0.15); border-radius: 2px; }
+</style>
+</head>
+<body>
+
+<!-- Header -->
+<div id="header">
+  <h1><span id="connection-dot"></span> Claude Code Mission Control</h1>
+  <span id="model-badge">--</span>
+</div>
+
+<!-- 3-column layout -->
+<div id="main">
+
+  <!-- LEFT: Stats stacked -->
+  <div id="left-panel">
+    <div class="stat-card">
+      <span class="stat-label">Context</span>
+      <span id="context-pct" class="stat-value" style="color: var(--green)">--</span>
+      <div id="context-gauge-track"><div id="context-gauge-fill"></div></div>
+    </div>
+
+    <div class="stat-card">
+      <span class="stat-label">Cost</span>
+      <span class="stat-value cost-value" id="cost-val">$0.00</span>
+    </div>
+
+    <div class="stat-card">
+      <span class="stat-label">Lines</span>
+      <div>
+        <span class="stat-value lines-add" id="lines-add">+0</span>
+        <span class="stat-value lines-rem" id="lines-rem">-0</span>
+      </div>
+    </div>
+
+    <div class="stat-card">
+      <span class="stat-label">Model</span>
+      <span id="model-name" style="font-size: 11px; color: var(--purple);">--</span>
+    </div>
+
+    <div class="stat-card">
+      <span class="stat-label">Status</span>
+      <div id="state-badge">IDLE</div>
+    </div>
+  </div>
+
+  <!-- CENTER: Phaser animation -->
+  <div id="center-panel">
+    <div id="phaser-container"></div>
+  </div>
+
+  <!-- RIGHT: Activity log -->
+  <div id="right-panel">
+    <div id="log-header">Activity Log</div>
+    <div id="log-entries"></div>
+  </div>
+
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/phaser@3.80.1/dist/phaser.min.js"></script>
+<script>
+// ════════════════════════════════════════════════════════════
+//  State colors & mappings
+// ════════════════════════════════════════════════════════════
+const STATE_COLORS = {
+  idle:      { hex: 0x445566, css: '#445566', label: 'IDLE' },
+  thinking:  { hex: 0x00ffcc, css: '#00ffcc', label: 'THINKING' },
+  reading:   { hex: 0x0088ff, css: '#0088ff', label: 'READING' },
+  writing:   { hex: 0x00ff88, css: '#00ff88', label: 'WRITING' },
+  searching: { hex: 0xffcc00, css: '#ffcc00', label: 'SEARCHING' },
+  executing: { hex: 0xff8800, css: '#ff8800', label: 'EXECUTING' },
+  browsing:  { hex: 0xaa44ff, css: '#aa44ff', label: 'BROWSING' },
+  planning:  { hex: 0x00ccff, css: '#00ccff', label: 'PLANNING' },
+};
+
+const TOOL_COLORS = {
+  Read:    '#0088ff', Edit:    '#00ff88', Write:   '#00ff88',
+  Grep:    '#ffcc00', Glob:    '#ffcc00', Bash:    '#ff8800',
+  Agent:   '#00ffcc', WebFetch:'#aa44ff', WebSearch:'#aa44ff',
+  Stop:    '#445566', Skill:   '#00ffcc', default: '#667788',
+};
+
+function getToolColor(tool) { return TOOL_COLORS[tool] || TOOL_COLORS.default; }
+
+// ════════════════════════════════════════════════════════════
+//  Dashboard Phaser Scene
+// ════════════════════════════════════════════════════════════
+class DashboardScene extends Phaser.Scene {
+  constructor() {
+    super('Dashboard');
+    this.currentState = 'idle';
+    this.targetColor = { r: 0x44, g: 0x55, b: 0x66 };
+    this.lerpColor = { r: 0x44, g: 0x55, b: 0x66 };
+    this.toolText = '';
+    this.detailText = '';
+    this.contextPct = 100;
+    this.targetContextPct = 100;
+    this.frameCount = 0;
+  }
+
+  preload() {
+    const g = this.make.graphics({ x: 0, y: 0, add: false });
+    g.fillStyle(0xffffff); g.fillCircle(4, 4, 4);
+    g.generateTexture('particle', 8, 8); g.destroy();
+
+    const s = this.make.graphics({ x: 0, y: 0, add: false });
+    s.fillStyle(0xffffff); s.fillRect(0, 0, 3, 3);
+    s.generateTexture('spark', 3, 3); s.destroy();
+
+    const lg = this.make.graphics({ x: 0, y: 0, add: false });
+    lg.fillStyle(0xffffff); lg.fillCircle(8, 8, 8);
+    lg.generateTexture('glow', 16, 16); lg.destroy();
+  }
+
+  create() {
+    this.cx = this.scale.width / 2;
+    this.cy = this.scale.height / 2;
+
+    this.bgParticles = this.add.particles(0, 0, 'particle', {
+      x: { min: 0, max: this.scale.width },
+      y: { min: 0, max: this.scale.height },
+      scale: { min: 0.1, max: 0.4 },
+      alpha: { min: 0.05, max: 0.3 },
+      speed: { min: 5, max: 25 },
+      angle: { min: 170, max: 190 },
+      lifespan: 12000,
+      frequency: 80,
+      tint: [0x00ffcc, 0x0066ff, 0xff00cc, 0x0088ff],
+      blendMode: 'ADD',
+    });
+
+    this.gfx = this.add.graphics();
+    this.arcGfx = this.add.graphics();
+
+    this.toolLabel = this.add.text(this.cx, this.cy + 110, '', {
+      fontFamily: '"JetBrains Mono", monospace',
+      fontSize: '16px', fontStyle: 'bold', color: '#ffffff', align: 'center',
+    }).setOrigin(0.5).setAlpha(0.8);
+
+    this.detailLabel = this.add.text(this.cx, this.cy + 132, '', {
+      fontFamily: '"JetBrains Mono", monospace',
+      fontSize: '12px', color: '#888888', align: 'center',
+    }).setOrigin(0.5).setAlpha(0.7);
+
+    this.stateLabel = this.add.text(this.cx, this.cy - 120, '', {
+      fontFamily: '"JetBrains Mono", monospace',
+      fontSize: '11px', fontStyle: 'bold', letterSpacing: 4, color: '#00ffcc', align: 'center',
+    }).setOrigin(0.5).setAlpha(0.5);
+
+    this.burstEmitter = this.add.particles(this.cx, this.cy, 'glow', {
+      speed: { min: 80, max: 250 }, scale: { start: 0.5, end: 0 },
+      alpha: { start: 0.7, end: 0 }, lifespan: 600, blendMode: 'ADD', emitting: false,
+    });
+
+    this.sparkEmitter = this.add.particles(this.cx, this.cy, 'spark', {
+      speed: { min: 30, max: 100 }, scale: { start: 0.8, end: 0 },
+      alpha: { start: 0.9, end: 0 }, lifespan: 400, blendMode: 'ADD', emitting: false, frequency: 50,
+    });
+
+    this.scale.on('resize', (gameSize) => {
+      this.cx = gameSize.width / 2;
+      this.cy = gameSize.height / 2;
+      this.toolLabel.setPosition(this.cx, this.cy + 110);
+      this.detailLabel.setPosition(this.cx, this.cy + 132);
+      this.stateLabel.setPosition(this.cx, this.cy - 120);
+      this.burstEmitter.setPosition(this.cx, this.cy);
+      this.sparkEmitter.setPosition(this.cx, this.cy);
+    });
+  }
+
+  update(time, delta) {
+    this.frameCount++;
+    const t = time / 1000;
+    const gfx = this.gfx;
+    const arc = this.arcGfx;
+
+    this.lerpColor.r += (this.targetColor.r - this.lerpColor.r) * 0.05;
+    this.lerpColor.g += (this.targetColor.g - this.lerpColor.g) * 0.05;
+    this.lerpColor.b += (this.targetColor.b - this.lerpColor.b) * 0.05;
+    const cr = Math.round(this.lerpColor.r);
+    const cg = Math.round(this.lerpColor.g);
+    const cb = Math.round(this.lerpColor.b);
+    const mainColor = (cr << 16) | (cg << 8) | cb;
+
+    this.contextPct += (this.targetContextPct - this.contextPct) * 0.03;
+
+    gfx.clear();
+    arc.clear();
+
+    const state = this.currentState;
+
+    let rotSpeed = 0.3, pulseAmp = 0.08, pulseFreq = 1.5;
+    let shake = 0, scaleX = 1, innerCount = 1, showScan = false;
+
+    switch (state) {
+      case 'idle':      rotSpeed = 0.15; pulseAmp = 0.04; pulseFreq = 0.8; break;
+      case 'thinking':  rotSpeed = 0.8; pulseAmp = 0.15; pulseFreq = 2; innerCount = 2; break;
+      case 'reading':   rotSpeed = 0.3; showScan = true; break;
+      case 'writing':   rotSpeed = 0.5; pulseAmp = 0.2; pulseFreq = 3; break;
+      case 'searching': rotSpeed = 1.5; pulseAmp = 0.12; pulseFreq = 2.5; innerCount = 2; break;
+      case 'executing': rotSpeed = 0.6; shake = 2; pulseAmp = 0.15; break;
+      case 'browsing':  rotSpeed = 0.4; scaleX = 1 + Math.sin(t * 2) * 0.15; break;
+      case 'planning':  rotSpeed = 0.2; pulseAmp = 0.06; innerCount = 3; break;
+    }
+
+    const angle = t * rotSpeed;
+    const pulse = 1 + Math.sin(t * pulseFreq * Math.PI) * pulseAmp;
+    const sx = this.cx + (shake ? (Math.random() - 0.5) * shake * 2 : 0);
+    const sy = this.cy + (shake ? (Math.random() - 0.5) * shake * 2 : 0);
+
+    for (let i = 3; i > 0; i--) {
+      const r = (70 + i * 8) * pulse;
+      const a = 0.04 * (4 - i);
+      gfx.lineStyle(1, mainColor, a);
+      this.strokeHexagon(gfx, sx, sy, r, angle * (i % 2 ? 1 : -1), scaleX);
+    }
+
+    gfx.lineStyle(2, mainColor, 0.8);
+    this.strokeHexagon(gfx, sx, sy, 60 * pulse, angle, scaleX);
+
+    for (let i = 0; i < innerCount; i++) {
+      const sides = 3 + i;
+      const radius = (35 - i * 10) * pulse;
+      const innerAngle = -angle * (1 + i * 0.5);
+      gfx.lineStyle(1.5, mainColor, 0.5 + i * 0.1);
+      this.strokePolygon(gfx, sx, sy, radius, innerAngle, sides, scaleX);
+    }
+
+    const coreR = (12 + Math.sin(t * pulseFreq * 2 * Math.PI) * 4) * pulse;
+    gfx.fillStyle(mainColor, 0.3);
+    gfx.fillCircle(sx, sy, coreR);
+    gfx.fillStyle(mainColor, 0.6);
+    gfx.fillCircle(sx, sy, coreR * 0.5);
+
+    if (showScan) {
+      const scanY = sy - 50 + ((t * 40) % 100);
+      gfx.lineStyle(1, mainColor, 0.4);
+      gfx.lineBetween(sx - 55, scanY, sx + 55, scanY);
+    }
+
+    if (state === 'thinking' || state === 'searching') {
+      for (let i = 0; i < 3; i++) {
+        const ringT = (t + i * 0.7) % 2;
+        const ringR = ringT * 80;
+        const ringA = Math.max(0, 0.3 - ringT * 0.15);
+        gfx.lineStyle(1, mainColor, ringA);
+        gfx.strokeCircle(sx, sy, ringR);
+      }
+    }
+
+    this.sparkEmitter.emitting = (state === 'writing');
+    if (state === 'writing') this.sparkEmitter.setParticleTint(mainColor);
+
+    // Context arc
+    const arcRadius = 88;
+    const pct = Math.max(0, Math.min(100, this.contextPct));
+    const arcAngle = (pct / 100) * Math.PI * 2;
+    const startAngle = -Math.PI / 2;
+
+    arc.lineStyle(3, 0x222233, 0.3);
+    arc.beginPath();
+    arc.arc(this.cx, this.cy, arcRadius, 0, Math.PI * 2);
+    arc.strokePath();
+
+    for (let i = 0; i < 10; i++) {
+      const tickAngle = startAngle + (i / 10) * Math.PI * 2;
+      arc.lineStyle(1, 0x334455, 0.5);
+      arc.lineBetween(
+        this.cx + Math.cos(tickAngle) * (arcRadius - 5),
+        this.cy + Math.sin(tickAngle) * (arcRadius - 5),
+        this.cx + Math.cos(tickAngle) * (arcRadius + 5),
+        this.cy + Math.sin(tickAngle) * (arcRadius + 5),
+      );
+    }
+
+    if (arcAngle > 0.01) {
+      let arcColor = pct > 60 ? 0x00ff88 : pct > 30 ? 0xffcc00 : 0xff3344;
+      const arcAlpha = pct <= 30 ? 0.5 + Math.sin(t * 4) * 0.3 : 0.7;
+      arc.lineStyle(4, arcColor, arcAlpha);
+      arc.beginPath();
+      arc.arc(this.cx, this.cy, arcRadius, startAngle, startAngle + arcAngle);
+      arc.strokePath();
+    }
+  }
+
+  strokeHexagon(gfx, cx, cy, r, angle, scaleX = 1) {
+    this.strokePolygon(gfx, cx, cy, r, angle, 6, scaleX);
+  }
+
+  strokePolygon(gfx, cx, cy, r, angle, sides, scaleX = 1) {
+    gfx.beginPath();
+    for (let i = 0; i <= sides; i++) {
+      const a = angle + (i / sides) * Math.PI * 2;
+      const x = cx + Math.cos(a) * r * scaleX;
+      const y = cy + Math.sin(a) * r;
+      if (i === 0) gfx.moveTo(x, y); else gfx.lineTo(x, y);
+    }
+    gfx.strokePath();
+  }
+
+  onStateChange(activity) {
+    const newState = activity?.state || 'idle';
+    if (newState === this.currentState) return;
+    this.currentState = newState;
+    const sc = STATE_COLORS[newState] || STATE_COLORS.idle;
+    this.targetColor = {
+      r: (sc.hex >> 16) & 0xff,
+      g: (sc.hex >> 8) & 0xff,
+      b: sc.hex & 0xff,
+    };
+    this.burstEmitter.setParticleTint(sc.hex);
+    this.burstEmitter.explode(30);
+    this.stateLabel.setText(sc.label);
+    this.stateLabel.setColor(sc.css);
+  }
+
+  updateData(data) {
+    const activity = data.activity || {};
+    const session = data.session || {};
+    this.toolText = activity.tool_name || '';
+    this.detailText = activity.detail || '';
+    this.toolLabel.setText(this.toolText);
+    this.detailLabel.setText(this.detailText.length > 60 ? this.detailText.slice(0, 57) + '...' : this.detailText);
+    if (session.context_remaining_pct != null && session.context_remaining_pct >= 0) {
+      this.targetContextPct = session.context_remaining_pct;
+    }
+  }
+}
+
+// ════════════════════════════════════════════════════════════
+//  Phaser game init
+// ════════════════════════════════════════════════════════════
+const container = document.getElementById('phaser-container');
+
+const game = new Phaser.Game({
+  type: Phaser.AUTO,
+  parent: 'phaser-container',
+  width: container.clientWidth,
+  height: container.clientHeight,
+  transparent: true,
+  scene: DashboardScene,
+  scale: { mode: Phaser.Scale.RESIZE, autoCenter: Phaser.Scale.CENTER_BOTH },
+  fps: { target: 30, forceSetTimeOut: false },
+  audio: { disableWebAudio: true, noAudio: true },
+});
+
+// ════════════════════════════════════════════════════════════
+//  DOM updates
+// ════════════════════════════════════════════════════════════
+const elModelBadge = document.getElementById('model-badge');
+const elModelName = document.getElementById('model-name');
+const elCtxFill = document.getElementById('context-gauge-fill');
+const elCtxPct = document.getElementById('context-pct');
+const elCost = document.getElementById('cost-val');
+const elLinesAdd = document.getElementById('lines-add');
+const elLinesRem = document.getElementById('lines-rem');
+const elStateBadge = document.getElementById('state-badge');
+const elLogEntries = document.getElementById('log-entries');
+const elDot = document.getElementById('connection-dot');
+
+let lastLogLen = 0;
+let lastActivityState = '';
+let consecutiveErrors = 0;
+
+function updateDOM(data) {
+  const session = data.session || {};
+  const activity = data.activity || {};
+  const log = data.log || [];
+
+  // Model
+  if (session.model) {
+    elModelBadge.textContent = session.model;
+    elModelName.textContent = session.model;
+  }
+
+  // Context gauge
+  const pct = session.context_remaining_pct;
+  if (pct != null && pct >= 0) {
+    elCtxFill.style.width = pct + '%';
+    elCtxPct.textContent = pct + '%';
+    if (pct > 60) {
+      elCtxFill.style.background = '#00ff88';
+      elCtxFill.style.boxShadow = '0 0 8px rgba(0,255,136,0.4)';
+      elCtxPct.style.color = '#00ff88';
+      elCtxPct.classList.remove('blink-red');
+    } else if (pct > 30) {
+      elCtxFill.style.background = '#ffcc00';
+      elCtxFill.style.boxShadow = '0 0 8px rgba(255,204,0,0.4)';
+      elCtxPct.style.color = '#ffcc00';
+      elCtxPct.classList.remove('blink-red');
+    } else {
+      elCtxFill.style.background = '#ff3344';
+      elCtxFill.style.boxShadow = '0 0 8px rgba(255,51,68,0.5)';
+      elCtxPct.style.color = '#ff3344';
+      elCtxPct.classList.add('blink-red');
+    }
+  }
+
+  if (session.cost_usd != null) elCost.textContent = '$' + session.cost_usd.toFixed(2);
+  if (session.lines_added != null) elLinesAdd.textContent = '+' + session.lines_added;
+  if (session.lines_removed != null) elLinesRem.textContent = '-' + session.lines_removed;
+
+  // State badge
+  const st = activity.state || 'idle';
+  const sc = STATE_COLORS[st] || STATE_COLORS.idle;
+  elStateBadge.textContent = sc.label;
+  elStateBadge.style.color = sc.css;
+  elStateBadge.style.borderColor = sc.css;
+  elStateBadge.style.background = sc.css + '18';
+
+  if (log.length !== lastLogLen) {
+    renderLog(log);
+    lastLogLen = log.length;
+  }
+}
+
+function renderLog(log) {
+  const reversed = [...log].reverse();
+  const html = reversed.map(entry => {
+    const d = new Date(entry.ts * 1000);
+    const ts = d.toLocaleTimeString('en-US', { hour12: false });
+    const color = getToolColor(entry.tool);
+    const phaseIcon = entry.phase === 'pre' ? '\u25B6' : entry.phase === 'post' ? '\u25A0' : '\u25CF';
+    return `<div class="log-entry" style="border-left-color: ${color}">
+      <span class="log-ts">${ts}</span>
+      <span class="log-phase" style="color:${color}">${phaseIcon}</span>
+      <span class="log-tool" style="background:${color}18; color:${color}">${entry.tool || '?'}</span>
+      <span class="log-detail">${escHtml(entry.detail || '')}</span>
+    </div>`;
+  }).join('');
+  elLogEntries.innerHTML = html;
+}
+
+function escHtml(s) {
+  return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+
+// Idle timeout
+let lastActivityTs = 0;
+function checkIdleTimeout(data) {
+  const actTs = data.activity?.updated_at || 0;
+  if (actTs !== lastActivityTs) lastActivityTs = actTs;
+  const now = Date.now() / 1000;
+  if (now - lastActivityTs > 5 && data.activity?.state !== 'idle') {
+    data.activity = data.activity || {};
+    data.activity.state = 'idle';
+  }
+}
+
+// Polling
+async function poll() {
+  try {
+    const res = await fetch('/api/state');
+    const data = await res.json();
+    consecutiveErrors = 0;
+    elDot.classList.remove('disconnected');
+    checkIdleTimeout(data);
+    const scene = game.scene.getScene('Dashboard');
+    if (scene) {
+      const newState = data.activity?.state || 'idle';
+      if (newState !== lastActivityState) {
+        scene.onStateChange(data.activity);
+        lastActivityState = newState;
+      }
+      scene.updateData(data);
+    }
+    updateDOM(data);
+  } catch (e) {
+    consecutiveErrors++;
+    if (consecutiveErrors > 5) elDot.classList.add('disconnected');
+  }
+}
+
+setInterval(poll, 200);
+poll();
+</script>
+</body>
+</html>
